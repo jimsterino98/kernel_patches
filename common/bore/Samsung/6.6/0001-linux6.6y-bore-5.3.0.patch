@@ -1,38 +1,7 @@
-same patch as original except added kabi padding
-Subject: [PATCH] linux6.6.30-bore5.3.0
-
----
- include/linux/sched.h      |  13 +-
- include/linux/sched/task.h |   3 +
- init/Kconfig               |  17 ++
- kernel/Kconfig.hz          |  16 ++
- kernel/fork.c              |   3 +
- kernel/sched/core.c        | 132 ++++++++++++++++
- kernel/sched/debug.c       |  60 ++++++-
- kernel/sched/fair.c        | 314 ++++++++++++++++++++++++++++++++++++-
- kernel/sched/features.h    |   4 +
- kernel/sched/sched.h       |   7 +
- 10 files changed, 564 insertions(+), 5 deletions(-)
-
-diff --git a/include/linux/sched.h b/include/linux/sched.h
-index 77f01ac385..d5c2d09516 100644
---- a/include/linux/sched.h
-+++ b/include/linux/sched.h
-@@ -553,7 +553,8 @@ struct sched_entity {
- 	u64				min_deadline;
- 
- 	struct list_head		group_node;
--	unsigned int			on_rq;
-+	unsigned char			on_rq;
-+	unsigned char			rel_deadline;
- 
- 	u64				exec_start;
- 
-diff --git a/include/linux/sched/task.h b/include/linux/sched/task.h
-index a23af225c8..1d46b22ad2 100644
---- a/include/linux/sched/task.h
-+++ b/include/linux/sched/task.h
-@@ -61,6 +61,9 @@ extern asmlinkage void schedule_tail(struct task_struct *prev);
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/include/linux/sched/task.h 6.6-bore/include/linux/sched/task.h
+--- 6.6-orig/kernel_platform/common/include/linux/sched/task.h	2026-12-15 19:08:03.483668120 -0700
++++ 6.6-bore/include/linux/sched/task.h	2026-12-18 19:34:03.164111858 -0700
+@@ -61,6 +61,9 @@
  extern void init_idle(struct task_struct *idle, int cpu);
  
  extern int sched_fork(unsigned long clone_flags, struct task_struct *p);
@@ -42,11 +11,48 @@ index a23af225c8..1d46b22ad2 100644
  extern void sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs);
  extern void sched_post_fork(struct task_struct *p);
  extern void sched_dead(struct task_struct *p);
-diff --git a/init/Kconfig b/init/Kconfig
-index e403a29256..06c028a327 100644
---- a/init/Kconfig
-+++ b/init/Kconfig
-@@ -1267,6 +1267,23 @@ config CHECKPOINT_RESTORE
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/include/linux/sched.h 6.6-bore/include/linux/sched.h
+--- 6.6-orig/kernel_platform/common/include/linux/sched.h	2026-12-15 19:08:03.482668120 -0700
++++ 6.6-bore/include/linux/sched.h	2026-12-18 19:34:03.169012441 -0700
+@@ -534,7 +534,8 @@
+ 	u64				min_vruntime;
+ 
+ 	struct list_head		group_node;
+-	unsigned int			on_rq;
++	unsigned char			on_rq;
++	unsigned char			rel_deadline;
+ 
+ 	u64				exec_start;
+ 	u64				sum_exec_runtime;
+@@ -566,10 +567,23 @@
+ 	struct sched_avg		avg;
+ #endif
+ 
++#ifdef CONFIG_SCHED_BORE
++	ANDROID_KABI_USE(1, u64 burst_time);
++	ANDROID_KABI_USE(2, u64 child_burst_last_cached);
++	ANDROID_KABI_USE(3, struct {
++		u32 child_burst_cnt;
++		u8 prev_burst_penalty;
++		u8 curr_burst_penalty;
++		u8 burst_penalty;
++		u8 burst_score;
++	});
++	ANDROID_KABI_USE(4, u8 child_burst);
++#else
+ 	ANDROID_KABI_RESERVE(1);
+ 	ANDROID_KABI_RESERVE(2);
+ 	ANDROID_KABI_RESERVE(3);
+ 	ANDROID_KABI_RESERVE(4);
++#endif
+ };
+ 
+ struct sched_rt_entity {
+Only in 6.6-bore/include/linux: sched.h.orig
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/init/Kconfig 6.6-bore/init/Kconfig
+--- 6.6-orig/kernel_platform/common/init/Kconfig	2026-12-15 19:08:03.586668154 -0700
++++ 6.6-bore/init/Kconfig	2026-12-18 19:34:03.164443638 -0700
+@@ -1276,6 +1276,23 @@
  
  	  If unsure, say N here.
  
@@ -70,11 +76,25 @@ index e403a29256..06c028a327 100644
  config SCHED_AUTOGROUP
  	bool "Automatic process group scheduling"
  	select CGROUPS
-diff --git a/kernel/Kconfig.hz b/kernel/Kconfig.hz
-index 38ef6d0688..5f6eecd1e6 100644
---- a/kernel/Kconfig.hz
-+++ b/kernel/Kconfig.hz
-@@ -55,5 +55,21 @@ config HZ
+Only in 6.6-bore/init: Kconfig.orig
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/kernel/fork.c 6.6-bore/kernel/fork.c
+--- 6.6-orig/kernel_platform/common/kernel/fork.c	2026-12-15 19:08:03.598668158 -0700
++++ 6.6-bore/kernel/fork.c	2026-12-18 19:34:03.164958618 -0700
+@@ -2578,6 +2578,9 @@
+ 	retval = sched_fork(clone_flags, p);
+ 	if (retval)
+ 		goto bad_fork_cleanup_policy;
++#ifdef CONFIG_SCHED_BORE
++	sched_fork_bore(p, current);
++#endif // CONFIG_SCHED_BORE
+ 
+ 	retval = perf_event_init_task(p, clone_flags);
+ 	if (retval)
+Only in 6.6-bore/kernel: fork.c.orig
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/kernel/Kconfig.hz 6.6-bore/kernel/Kconfig.hz
+--- 6.6-orig/kernel_platform/common/kernel/Kconfig.hz	2026-12-15 19:08:03.590410363 -0700
++++ 6.6-bore/kernel/Kconfig.hz	2026-12-18 19:34:03.164588548 -0700
+@@ -55,5 +55,21 @@
  	default 300 if HZ_300
  	default 1000 if HZ_1000
  
@@ -96,27 +116,12 @@ index 38ef6d0688..5f6eecd1e6 100644
 +
  config SCHED_HRTICK
  	def_bool HIGH_RES_TIMERS
-diff --git a/kernel/fork.c b/kernel/fork.c
-index 2eab916b50..9e4d82a932 100644
---- a/kernel/fork.c
-+++ b/kernel/fork.c
-@@ -2471,6 +2471,9 @@ __latent_entropy struct task_struct *copy_process(
- 	retval = sched_fork(clone_flags, p);
- 	if (retval)
- 		goto bad_fork_cleanup_policy;
-+#ifdef CONFIG_SCHED_BORE
-+	sched_fork_bore(p, current);
-+#endif // CONFIG_SCHED_BORE
- 
- 	retval = perf_event_init_task(p, clone_flags);
- 	if (retval)
-diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 1f91e2c127..c6ba028017 100644
---- a/kernel/sched/core.c
-+++ b/kernel/sched/core.c
-@@ -4488,6 +4488,133 @@ int wake_up_state(struct task_struct *p, unsigned int state)
- 	return try_to_wake_up(p, state, 0);
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/kernel/sched/core.c 6.6-bore/kernel/sched/core.c
+--- 6.6-orig/kernel_platform/common/kernel/sched/core.c	2026-12-15 19:08:03.610069481 -0700
++++ 6.6-bore/kernel/sched/core.c	2026-12-18 19:34:03.165983079 -0700
+@@ -4620,6 +4620,133 @@
  }
+ EXPORT_SYMBOL(wake_up_state);
  
 +#ifdef CONFIG_SCHED_BORE
 +extern u8   sched_burst_fork_atavistic;
@@ -248,7 +253,7 @@ index 1f91e2c127..c6ba028017 100644
  /*
   * Perform scheduler related setup for a newly forked process p.
   * p is forked by current.
-@@ -9922,6 +10049,11 @@ void __init sched_init(void)
+@@ -10184,6 +10311,11 @@
  	BUG_ON(&dl_sched_class != &stop_sched_class + 1);
  #endif
  
@@ -260,11 +265,11 @@ index 1f91e2c127..c6ba028017 100644
  	wait_bit_init();
  
  #ifdef CONFIG_FAIR_GROUP_SCHED
-diff --git a/kernel/sched/debug.c b/kernel/sched/debug.c
-index 4c3d0d9f3d..02c8816c26 100644
---- a/kernel/sched/debug.c
-+++ b/kernel/sched/debug.c
-@@ -167,7 +167,52 @@ static const struct file_operations sched_feat_fops = {
+Only in 6.6-bore/kernel/sched: core.c.orig
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/kernel/sched/debug.c 6.6-bore/kernel/sched/debug.c
+--- 6.6-orig/kernel_platform/common/kernel/sched/debug.c	2026-12-15 19:08:03.610668162 -0700
++++ 6.6-bore/kernel/sched/debug.c	2026-12-18 19:34:03.166550739 -0700
+@@ -169,7 +169,52 @@
  };
  
  #ifdef CONFIG_SMP
@@ -317,7 +322,7 @@ index 4c3d0d9f3d..02c8816c26 100644
  static ssize_t sched_scaling_write(struct file *filp, const char __user *ubuf,
  				   size_t cnt, loff_t *ppos)
  {
-@@ -213,7 +258,7 @@ static const struct file_operations sched_scaling_fops = {
+@@ -215,7 +260,7 @@
  	.llseek		= seq_lseek,
  	.release	= single_release,
  };
@@ -326,7 +331,7 @@ index 4c3d0d9f3d..02c8816c26 100644
  #endif /* SMP */
  
  #ifdef CONFIG_PREEMPT_DYNAMIC
-@@ -347,13 +392,20 @@ static __init int sched_init_debug(void)
+@@ -349,13 +394,20 @@
  	debugfs_create_file("preempt", 0644, debugfs_sched, NULL, &sched_dynamic_fops);
  #endif
  
@@ -347,7 +352,7 @@ index 4c3d0d9f3d..02c8816c26 100644
  	debugfs_create_u32("migration_cost_ns", 0644, debugfs_sched, &sysctl_sched_migration_cost);
  	debugfs_create_u32("nr_migrate", 0644, debugfs_sched, &sysctl_sched_nr_migrate);
  
-@@ -595,6 +647,9 @@ print_task(struct seq_file *m, struct rq *rq, struct task_struct *p)
+@@ -597,6 +649,9 @@
  		SPLIT_NS(schedstat_val_or_zero(p->stats.sum_sleep_runtime)),
  		SPLIT_NS(schedstat_val_or_zero(p->stats.sum_block_runtime)));
  
@@ -357,7 +362,7 @@ index 4c3d0d9f3d..02c8816c26 100644
  #ifdef CONFIG_NUMA_BALANCING
  	SEQ_printf(m, " %d %d", task_node(p), task_numa_group_id(p));
  #endif
-@@ -1068,6 +1123,9 @@ void proc_sched_show_task(struct task_struct *p, struct pid_namespace *ns,
+@@ -1075,6 +1130,9 @@
  
  	P(se.load.weight);
  #ifdef CONFIG_SMP
@@ -367,10 +372,10 @@ index 4c3d0d9f3d..02c8816c26 100644
  	P(se.avg.load_sum);
  	P(se.avg.runnable_sum);
  	P(se.avg.util_sum);
-diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index 397ef27c9b..548406982c 100644
---- a/kernel/sched/fair.c
-+++ b/kernel/sched/fair.c
+Only in 6.6-bore/kernel/sched: debug.c.orig
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/kernel/sched/fair.c 6.6-bore/kernel/sched/fair.c
+--- 6.6-orig/kernel_platform/common/kernel/sched/fair.c	2026-12-15 19:08:03.610668162 -0700
++++ 6.6-bore/kernel/sched/fair.c	2026-12-18 19:34:03.167419810 -0700
 @@ -19,6 +19,9 @@
   *
   *  Adaptive scheduling granularity, math enhancements by Peter Zijlstra
@@ -381,7 +386,7 @@ index 397ef27c9b..548406982c 100644
   */
  #include <linux/energy_model.h>
  #include <linux/mmap_lock.h>
-@@ -66,18 +69,31 @@
+@@ -86,18 +89,31 @@
   *   SCHED_TUNABLESCALING_LOG - scaled logarithmical, *1+ilog(ncpus)
   *   SCHED_TUNABLESCALING_LINEAR - scaled linear, *ncpus
   *
@@ -415,7 +420,7 @@ index 397ef27c9b..548406982c 100644
  
  /*
   * After fork, child runs first. If set to 0 (default) then
-@@ -86,6 +101,148 @@ unsigned int sysctl_sched_child_runs_first __read_mostly;
+@@ -107,6 +123,148 @@
  
  const_debug unsigned int sysctl_sched_migration_cost	= 500000UL;
  
@@ -564,7 +569,7 @@ index 397ef27c9b..548406982c 100644
  int sched_thermal_decay_shift;
  static int __init setup_sched_thermal_decay_shift(char *str)
  {
-@@ -145,6 +302,94 @@ static unsigned int sysctl_numa_balancing_promote_rate_limit = 65536;
+@@ -166,6 +324,94 @@
  
  #ifdef CONFIG_SYSCTL
  static struct ctl_table sched_fair_sysctls[] = {
@@ -659,7 +664,7 @@ index 397ef27c9b..548406982c 100644
  	{
  		.procname       = "sched_child_runs_first",
  		.data           = &sysctl_sched_child_runs_first,
-@@ -210,6 +455,13 @@ static inline void update_load_set(struct load_weight *lw, unsigned long w)
+@@ -231,6 +477,13 @@
   *
   * This idea comes from the SD scheduler of Con Kolivas:
   */
@@ -673,7 +678,7 @@ index 397ef27c9b..548406982c 100644
  static unsigned int get_update_sysctl_factor(void)
  {
  	unsigned int cpus = min_t(unsigned int, num_online_cpus(), 8);
-@@ -240,6 +492,7 @@ static void update_sysctl(void)
+@@ -261,6 +514,7 @@
  	SET_SYSCTL(sched_base_slice);
  #undef SET_SYSCTL
  }
@@ -681,7 +686,7 @@ index 397ef27c9b..548406982c 100644
  
  void __init sched_init_granularity(void)
  {
-@@ -713,6 +966,9 @@ static s64 entity_lag(u64 avruntime, struct sched_entity *se)
+@@ -738,6 +992,9 @@
  
  	vlag = avruntime - se->vruntime;
  	limit = calc_delta_fair(max_t(u64, 2*se->slice, TICK_NSEC), se);
@@ -691,7 +696,7 @@ index 397ef27c9b..548406982c 100644
  
  	return clamp(vlag, -limit, limit);
  }
-@@ -894,6 +1150,10 @@ static struct sched_entity *__pick_eevdf(struct cfs_rq *cfs_rq)
+@@ -941,6 +1198,10 @@
  	 * until it gets a new slice. See the HACK in set_next_entity().
  	 */
  	if (sched_feat(RUN_TO_PARITY) && curr && curr->vlag == curr->deadline)
@@ -701,8 +706,8 @@ index 397ef27c9b..548406982c 100644
 +#endif // CONFIG_SCHED_BORE
  		return curr;
  
- 	while (node) {
-@@ -1002,6 +1262,7 @@ struct sched_entity *__pick_last_entity(struct cfs_rq *cfs_rq)
+ 	/* Pick the leftmost entity if it's eligible */
+@@ -999,6 +1260,7 @@
   * Scheduling class statistics methods:
   */
  #ifdef CONFIG_SMP
@@ -710,7 +715,7 @@ index 397ef27c9b..548406982c 100644
  int sched_update_scaling(void)
  {
  	unsigned int factor = get_update_sysctl_factor();
-@@ -1013,6 +1274,7 @@ int sched_update_scaling(void)
+@@ -1010,6 +1272,7 @@
  
  	return 0;
  }
@@ -718,7 +723,7 @@ index 397ef27c9b..548406982c 100644
  #endif
  #endif
  
-@@ -1179,6 +1441,10 @@ static void update_curr(struct cfs_rq *cfs_rq)
+@@ -1185,6 +1448,10 @@
  	curr->sum_exec_runtime += delta_exec;
  	schedstat_add(cfs_rq->exec_clock, delta_exec);
  
@@ -729,7 +734,7 @@ index 397ef27c9b..548406982c 100644
  	curr->vruntime += calc_delta_fair(delta_exec, curr);
  	update_deadline(cfs_rq, curr);
  	update_min_vruntime(cfs_rq);
-@@ -5082,6 +5348,9 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+@@ -5202,6 +5469,9 @@
  	 *
  	 * EEVDF: placement strategy #1 / #2
  	 */
@@ -739,7 +744,7 @@ index 397ef27c9b..548406982c 100644
  	if (sched_feat(PLACE_LAG) && cfs_rq->nr_running) {
  		struct sched_entity *curr = cfs_rq->curr;
  		unsigned long load;
-@@ -5152,8 +5421,20 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+@@ -5272,8 +5542,20 @@
  
  	se->vruntime = vruntime - lag;
  
@@ -761,7 +766,7 @@ index 397ef27c9b..548406982c 100644
  	 * on average, halfway through their slice, as such start tasks
  	 * off with half a slice to ease into the competition.
  	 */
-@@ -5261,6 +5542,7 @@ static __always_inline void return_cfs_rq_runtime(struct cfs_rq *cfs_rq);
+@@ -5382,6 +5664,7 @@
  static void
  dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
  {
@@ -769,7 +774,7 @@ index 397ef27c9b..548406982c 100644
  	int action = UPDATE_TG;
  
  	if (entity_is_task(se) && task_on_rq_migrating(task_of(se)))
-@@ -5288,6 +5570,11 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+@@ -5409,6 +5692,11 @@
  	clear_buddies(cfs_rq, se);
  
  	update_entity_lag(cfs_rq, se);
@@ -781,7 +786,7 @@ index 397ef27c9b..548406982c 100644
  	if (se != cfs_rq->curr)
  		__dequeue_entity(cfs_rq, se);
  	se->on_rq = 0;
-@@ -6704,6 +6991,14 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+@@ -6855,6 +7143,14 @@
  	bool was_sched_idle = sched_idle_rq(rq);
  
  	util_est_dequeue(&rq->cfs, p);
@@ -796,7 +801,7 @@ index 397ef27c9b..548406982c 100644
  
  	for_each_sched_entity(se) {
  		cfs_rq = cfs_rq_of(se);
-@@ -8441,16 +8736,25 @@ static void yield_task_fair(struct rq *rq)
+@@ -8643,16 +8939,25 @@
  	/*
  	 * Are we the only task in the tree?
  	 */
@@ -822,7 +827,7 @@ index 397ef27c9b..548406982c 100644
  	/*
  	 * Tell update_rq_clock() that we've just updated,
  	 * so we don't do microscopic update in schedule()
-@@ -12527,6 +12831,9 @@ static void task_fork_fair(struct task_struct *p)
+@@ -12781,6 +13086,9 @@
  	curr = cfs_rq->curr;
  	if (curr)
  		update_curr(cfs_rq);
@@ -832,7 +837,7 @@ index 397ef27c9b..548406982c 100644
  	place_entity(cfs_rq, se, ENQUEUE_INITIAL);
  	rq_unlock(rq, &rf);
  }
-@@ -12639,6 +12946,7 @@ static void attach_task_cfs_rq(struct task_struct *p)
+@@ -12893,6 +13201,7 @@
  
  static void switched_from_fair(struct rq *rq, struct task_struct *p)
  {
@@ -840,10 +845,10 @@ index 397ef27c9b..548406982c 100644
  	detach_task_cfs_rq(p);
  }
  
-diff --git a/kernel/sched/features.h b/kernel/sched/features.h
-index f770168230..87464a97d0 100644
---- a/kernel/sched/features.h
-+++ b/kernel/sched/features.h
+Only in 6.6-bore/kernel/sched: fair.c.orig
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/kernel/sched/features.h 6.6-bore/kernel/sched/features.h
+--- 6.6-orig/kernel_platform/common/kernel/sched/features.h	2026-12-15 19:08:03.611668162 -0700
++++ 6.6-bore/kernel/sched/features.h	2026-12-18 19:34:03.168049010 -0700
 @@ -6,6 +6,10 @@
   */
  SCHED_FEAT(PLACE_LAG, true)
@@ -855,40 +860,10 @@ index f770168230..87464a97d0 100644
  SCHED_FEAT(RUN_TO_PARITY, true)
  
  /*
-diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
-index 35c38daa2d..c234d2c77a 100644
---- a/include/linux/sched.h
-+++ b/include/linux/sched.h
-@@ -580,10 +580,23 @@ struct sched_entity {
- 	struct sched_avg		avg;
- #endif
- 
-+#ifdef CONFIG_SCHED_BORE
-+	ANDROID_KABI_USE(1, u64 burst_time);
-+	ANDROID_KABI_USE(2, u64 child_burst_last_cached);
-+	ANDROID_KABI_USE(3, struct {
-+		u32 child_burst_cnt;
-+		u8 prev_burst_penalty;
-+		u8 curr_burst_penalty;
-+		u8 burst_penalty;
-+		u8 burst_score;
-+	});
-+	ANDROID_KABI_USE(4, u8 child_burst);
-+#else
- 	ANDROID_KABI_RESERVE(1);
- 	ANDROID_KABI_RESERVE(2);
- 	ANDROID_KABI_RESERVE(3);
- 	ANDROID_KABI_RESERVE(4);
-+#endif
- };
- 
- struct sched_rt_entity {
- 	u64				exec_start;
-diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
-index 35c38daa2d..c234d2c77a 100644
---- a/kernel/sched/sched.h
-+++ b/kernel/sched/sched.h
-@@ -1947,7 +1947,11 @@ static inline void dirty_sched_domain_sysctl(int cpu)
+diff '--color=auto' -ru 6.6-orig/kernel_platform/common/kernel/sched/sched.h 6.6-bore/kernel/sched/sched.h
+--- 6.6-orig/kernel_platform/common/kernel/sched/sched.h	2026-12-15 19:08:03.611668162 -0700
++++ 6.6-bore/kernel/sched/sched.h	2026-12-18 19:34:03.169397761 -0700
+@@ -1990,7 +1990,11 @@
  }
  #endif
  
@@ -900,7 +875,7 @@ index 35c38daa2d..c234d2c77a 100644
  
  static inline const struct cpumask *task_user_cpus(struct task_struct *p)
  {
-@@ -2527,6 +2531,9 @@ extern const_debug unsigned int sysctl_sched_nr_migrate;
+@@ -2577,6 +2581,9 @@
  extern const_debug unsigned int sysctl_sched_migration_cost;
  
  extern unsigned int sysctl_sched_base_slice;
@@ -910,5 +885,4 @@ index 35c38daa2d..c234d2c77a 100644
  
  #ifdef CONFIG_SCHED_DEBUG
  extern int sysctl_resched_latency_warn_ms;
--- 
-2.34.1
+Only in 6.6-bore/kernel/sched: sched.h.orig
